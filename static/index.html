@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Mini Antigravity IDE</title>
+  <title>Jeefish IDE</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%231e1e1e'/%3E%3Cpath d='M16 5l9 11-9 11-9-11z' fill='%234fc1ff'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -12,7 +13,7 @@
     <header class="topbar">
       <div class="topbar-left">
         <span class="brand-logo" aria-hidden="true">&#9672;</span>
-        <span class="brand-title">Mini Antigravity</span>
+        <span class="brand-title">Jeefish IDE</span>
         <span class="badge badge-accent">Local • Free</span>
         <button id="btn-open-folder" class="btn btn-ghost btn-sm" title="Open local project folder">
           <span class="icon-folder">&#128193;</span>
@@ -22,6 +23,7 @@
       <div class="topbar-right">
         <span id="ram-indicator" class="status-pill" title="Python backend working set memory">RAM: -- MB</span>
         <span id="editor-mode-indicator" class="status-pill" title="Active code editor engine">Editor: Loading...</span>
+        <button id="btn-preview-html" class="btn btn-ghost btn-sm hidden" title="Preview active HTML page in browser">Preview</button>
         <button id="btn-save-file" class="btn btn-ghost btn-sm" title="Save active file (Ctrl+S)">Save</button>
         <button id="btn-toggle-terminal" class="btn btn-ghost btn-sm" title="Toggle terminal (Ctrl+`)">Terminal</button>
         <button id="btn-settings" class="btn btn-primary btn-sm" title="Configure Gemini API Key">&#9881; API Key</button>
@@ -49,14 +51,14 @@
       <section class="center-column">
         <!-- Tab Bar -->
         <div class="tabs-bar" id="tabs-bar">
-          <div class="tabs-empty-hint" id="tabs-empty-hint">Open a file from the Explorer or ask Mini Antigravity to build something.</div>
+          <div class="tabs-empty-hint" id="tabs-empty-hint">Open a file from the Explorer or ask Jeefish IDE to build something.</div>
         </div>
 
         <!-- Code Editor Container -->
         <div class="editor-container" id="editor-container">
           <div id="welcome-screen" class="welcome-screen">
             <div class="welcome-card">
-              <h2>Mini Antigravity IDE</h2>
+              <h2>Jeefish IDE</h2>
               <p>Ultra-lightweight agentic workspace built for low-RAM Windows machines.</p>
               <div class="welcome-actions">
                 <button id="btn-welcome-folder" class="btn btn-primary">Open Project Folder</button>
@@ -70,7 +72,7 @@
             </div>
           </div>
 
-          <!-- CodeMirror 6 mounts here -->
+          <!-- CodeMirror mounts here -->
           <div id="cm-host" class="cm-host hidden"></div>
 
           <!-- Offline / Low-bandwidth Fallback Syntax-Highlighted Editor -->
@@ -129,7 +131,7 @@
           <span class="pane-title">AGENTIC AI</span>
           <div class="pane-actions">
             <select id="model-select" class="select-sm" title="Select Gemini Model">
-              <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash (Free Best)</option>
               <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option>
               <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
               <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
@@ -148,7 +150,7 @@
 
         <div id="chat-messages" class="chat-messages">
           <div class="chat-msg chat-assistant">
-            <div class="msg-role">Mini Antigravity</div>
+            <div class="msg-role">Jeefish IDE</div>
             <div class="msg-body">
               <p>Ready. I can read your workspace, edit files with inline diff approval, and run commands to verify and debug.</p>
               <p class="muted">Tip: Type <code>@</code> to attach a file to your prompt.</p>
@@ -160,7 +162,7 @@
         <div class="chat-composer">
           <div id="at-popup" class="at-popup hidden"></div>
           <div id="attached-chips" class="attached-chips"></div>
-          <textarea id="chat-input" rows="3" placeholder="Ask Mini Antigravity to build, fix, or explain... (Type @ for files, Enter to send)"></textarea>
+          <textarea id="chat-input" rows="3" placeholder="Ask Jeefish IDE to build, fix, or explain... (Type @ for files, Enter to send)"></textarea>
           <div class="composer-footer">
             <span class="muted small">Shift+Enter for newline</span>
             <div class="composer-btns">
@@ -185,8 +187,10 @@
         <div id="env-key-notice" class="notice hidden">A backend <code>.env</code> GEMINI_API_KEY is detected. Leave the field below blank to use it, or enter a key to override.</div>
         <label class="field-label" for="input-api-key">Google Gemini API Key</label>
         <input id="input-api-key" type="password" class="text-input" placeholder="AIza..." />
+        <div id="key-test-status" class="muted small"></div>
       </div>
       <div class="modal-footer">
+        <button id="btn-test-key" class="btn btn-ghost">Test Key</button>
         <button id="btn-clear-key" class="btn btn-ghost">Clear Saved Key</button>
         <button id="btn-save-key" class="btn btn-primary">Save Key</button>
       </div>
@@ -205,6 +209,7 @@
         <div class="folder-input-row">
           <input id="input-folder-path" type="text" class="text-input" placeholder="C:\Users\..." />
           <button id="btn-folder-go" class="btn btn-ghost">Go</button>
+          <button id="btn-folder-mkdir" class="btn btn-ghost" title="Create a new project folder here">+ New Folder</button>
         </div>
         <div id="drive-pills" class="drive-pills"></div>
         <div id="folder-browser-list" class="folder-browser-list"></div>

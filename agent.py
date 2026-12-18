@@ -1,5 +1,5 @@
 """
-Mini Antigravity — Agentic AI Engine (agent.py)
+Jeefish IDE — Agentic AI Engine (agent.py)
 Lightweight, zero-bloat Gemini REST API tool-calling & streaming agent loop.
 Compatible with Python 3.8+ and low-memory Windows environments.
 """
@@ -52,20 +52,22 @@ DESTRUCTIVE_PATTERNS = [
 ]
 _DESTRUCTIVE_RE = re.compile("|".join(DESTRUCTIVE_PATTERNS), re.IGNORECASE)
 
-SYSTEM_INSTRUCTION = """You are Mini Antigravity, a fast, pragmatic, senior full-stack coding agent embedded inside a lightweight local IDE.
-You have tools to inspect and modify the user's active workspace and execute terminal commands:
+SYSTEM_INSTRUCTION = """You are Jeefish IDE's autonomous coding agent (modeled after Google Antigravity): a fast, pragmatic, senior full-stack software engineer embedded directly inside the user's local IDE.
+You have tools to inspect, search, edit, and run commands in the active workspace:
 - list_files(dir): Explore directory contents.
+- search_files(query, dir): Search for text/symbols across files in the workspace.
 - read_file(path): Read file contents before editing so your edits are exact.
-- write_file(path, content): Create a new file or overwrite an existing file.
+- write_file(path, content): Create a new file or overwrite an existing file directly in the workspace.
 - edit_file(path, search, replace): Perform targeted search-and-replace edits on an existing file. Prefer edit_file over write_file for existing files.
 - run_command(cmd): Run shell commands (tests, linters, python scripts, pip install, git) in the workspace root and inspect stdout/stderr to auto-debug errors.
 
 Operating guidelines:
-1. Always inspect relevant files with list_files / read_file before guessing structure or symbols.
-2. Make minimal, clean, well-structured changes. Prefer edit_file when modifying existing files.
-3. After writing or editing code, run relevant checks or scripts with run_command when helpful, and fix any errors you observe.
-4. If the user rejects a file edit or command, acknowledge it cleanly and ask how they would like to proceed.
-5. Keep explanations concise and grounded only in files and command outputs you actually observed.
+1. Act like an autonomous IDE engineer: write and edit actual files in the workspace with write_file/edit_file rather than pasting full source code into chat.
+2. Always inspect existing files with list_files / search_files / read_file before modifying an existing codebase.
+3. When asked to build a new app or website (e.g., HTML/CSS/JS or Python), plan briefly and create clean, complete, production-quality multi-file code directly in the workspace (and put it in a sensible subfolder if the workspace already contains the IDE's own files).
+4. After writing or editing code, verify it using run_command when appropriate (syntax checks, tests, scripts) and automatically fix any errors you observe.
+5. If the user rejects an edit or command, acknowledge it cleanly and ask how they want to proceed.
+6. Match the user's language/tone naturally (English, Tamil, Tanglish, etc.) and keep your final summary concise and grounded only in files and command outputs you actually observed.
 """
 
 TOOL_DECLARATIONS: List[Dict[str, Any]] = [
@@ -80,6 +82,24 @@ TOOL_DECLARATIONS: List[Dict[str, Any]] = [
                     "description": "Relative directory path from workspace root, e.g. '.' or 'src'. Defaults to '.'.",
                 }
             },
+        },
+    },
+    {
+        "name": "search_files",
+        "description": "Case-insensitive text search across workspace files. Returns matching file paths, line numbers, and snippets.",
+        "parameters": {
+            "type": "OBJECT",
+            "properties": {
+                "query": {
+                    "type": "STRING",
+                    "description": "Substring to search for inside text files.",
+                },
+                "dir": {
+                    "type": "STRING",
+                    "description": "Optional relative directory to search inside. Defaults to '.'.",
+                },
+            },
+            "required": ["query"],
         },
     },
     {
@@ -310,6 +330,49 @@ def tool_list_files(workspace: Path, rel_dir: str = ".", max_entries: int = 250)
     }
 
 
+def tool_search_files(
+    workspace: Path, query: str, rel_dir: str = ".", max_matches: int = 60
+) -> Dict[str, Any]:
+    """Search for a substring across UTF-8 text files in the workspace."""
+    needle = (query or "").strip()
+    if not needle:
+        return {"error": "Search query cannot be empty."}
+
+    target = safe_resolve(workspace, rel_dir)
+    if not target.exists() or not target.is_dir():
+        return {"error": f"Directory not found: {rel_dir}"}
+
+    needle_low = needle.lower()
+    matches: List[Dict[str, Any]] = []
+    truncated = False
+
+    for root, dirs, files in os.walk(target):
+        dirs[:] = sorted([d for d in dirs if d not in IGNORED_DIRS and not d.startswith(".")])
+        for fname in sorted(files):
+            fpath = Path(root) / fname
+            try:
+                if fpath.stat().st_size > 512 * 1024:
+                    continue
+                raw = fpath.read_bytes()
+            except OSError:
+                continue
+            if is_binary_bytes(raw):
+                continue
+            rel = to_rel_posix(workspace, fpath)
+            for idx, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1):
+                if needle_low in line.lower():
+                    matches.append({"path": rel, "line": idx, "text": line.strip()[:180]})
+                    if len(matches) >= max_matches:
+                        truncated = True
+                        break
+            if truncated:
+                break
+        if truncated:
+            break
+
+    return {"query": needle, "matches": matches, "truncated": truncated}
+
+
 def tool_read_file(workspace: Path, rel_path: str, max_chars: int = 50000) -> Dict[str, Any]:
     """Read a text file in the workspace."""
     target = safe_resolve(workspace, rel_path)
@@ -529,6 +592,30 @@ async def _stream_gemini_turn(
         yield {"_error": f"Unexpected Gemini API error: {exc}"}
 
 
+async def test_gemini_key(api_key: str, model: str = "gemini-2.5-flash") -> Dict[str, Any]:
+    """Quickly verify whether a Gemini API key is valid with a tiny 1-token call."""
+    key = (api_key or "").strip()
+    if not key:
+        return {"ok": False, "message": "API key is empty."}
+    url = f"{GEMINI_API_BASE}/{model}:generateContent"
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": "Reply with OK"}]}],
+        "generationConfig": {"maxOutputTokens": 4},
+    }
+    try:
+        async with httpx.AsyncClient() as client:
+            resp = await client.post(url, params={"key": key}, json=payload, timeout=15.0)
+        if resp.status_code == 200:
+            return {"ok": True, "message": f"Connected to {model} successfully!"}
+        try:
+            msg = resp.json().get("error", {}).get("message", resp.text)
+        except Exception:
+            msg = resp.text
+        return {"ok": False, "message": f"HTTP {resp.status_code}: {msg}"}
+    except Exception as exc:
+        return {"ok": False, "message": f"Connection error: {exc}"}
+
+
 async def run_agent_stream(
     workspace: Path,
     api_key: str,
@@ -566,6 +653,7 @@ async def run_agent_stream(
         for step in range(1, max_steps + 1):
             model_parts: List[Dict[str, Any]] = []
             function_calls: List[Dict[str, Any]] = []
+            last_finish_reason: Optional[str] = None
 
             async for chunk in _stream_gemini_turn(client, api_key, model, contents):
                 if "_error" in chunk:
@@ -573,9 +661,17 @@ async def run_agent_stream(
                     yield {"type": "done", "steps": step}
                     return
 
+                block_reason = (chunk.get("promptFeedback") or {}).get("blockReason")
+                if block_reason:
+                    yield {"type": "error", "message": f"Request blocked by Gemini safety filter: {block_reason}"}
+                    yield {"type": "done", "steps": step}
+                    return
+
                 candidates = chunk.get("candidates") or []
                 if not candidates:
                     continue
+                if candidates[0].get("finishReason"):
+                    last_finish_reason = candidates[0]["finishReason"]
                 parts = candidates[0].get("content", {}).get("parts") or []
                 for part in parts:
                     # Preserve raw part for Gemini 2.5 multi-turn (includes thoughtSignature if present)
@@ -592,6 +688,11 @@ async def run_agent_stream(
                 contents.append({"role": "model", "parts": model_parts})
 
             if not function_calls:
+                if last_finish_reason and last_finish_reason not in ("STOP", "MAX_TOKENS"):
+                    yield {
+                        "type": "error",
+                        "message": f"Model stopped with reason: {last_finish_reason}. Try rephrasing or switching to Gemini 2.5 Flash.",
+                    }
                 yield {"type": "done", "steps": step}
                 return
 
@@ -611,6 +712,11 @@ async def run_agent_stream(
                 try:
                     if name == "list_files":
                         result = tool_list_files(workspace, str(args.get("dir", ".")))
+
+                    elif name == "search_files":
+                        result = tool_search_files(
+                            workspace, str(args.get("query", "")), str(args.get("dir", "."))
+                        )
 
                     elif name == "read_file":
                         result = tool_read_file(workspace, str(args.get("path", "")))

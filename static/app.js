@@ -1,4 +1,4 @@
-/* Mini Antigravity IDE — Frontend Controller (Pure ES Module, Zero Build) */
+/* Jeefish IDE — Frontend Controller (Pure ES Module, Zero Build) */
 
 const STORAGE_KEY_API = "mini_ag_gemini_key";
 const STORAGE_KEY_RECENT = "mini_ag_recent_workspaces";
@@ -21,8 +21,8 @@ const state = {
   atMatches: [],
   atSelectedIdx: 0,
   atTriggerStart: -1,
-  cm: null, // CodeMirror 6 bundle if loaded
-  cmView: null,
+  cmReady: false,
+  cmInstance: null,
   suppressEditorChange: false,
 };
 
@@ -84,64 +84,112 @@ async function apiJson(url, options = {}) {
   return data;
 }
 
-/* ---------------- CodeMirror 6 CDN Loader + Offline Fallback ---------------- */
+/* ---------------- CodeMirror 5 CDN Loader + Offline Fallback ---------------- */
+
+function loadStylesheet(href) {
+  return new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.onload = resolve;
+    link.onerror = () => reject(new Error(`Failed CSS: ${href}`));
+    document.head.appendChild(link);
+  });
+}
+
+function loadScript(src, timeoutMs = 6000) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    const timer = setTimeout(() => {
+      script.remove();
+      reject(new Error(`Timeout: ${src}`));
+    }, timeoutMs);
+    script.onload = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    script.onerror = () => {
+      clearTimeout(timer);
+      script.remove();
+      reject(new Error(`Failed JS: ${src}`));
+    };
+    document.head.appendChild(script);
+  });
+}
 
 async function initEditorEngine() {
   const indicator = $("editor-mode-indicator");
-  const timeout = new Promise((_, reject) =>
-    setTimeout(() => reject(new Error("CDN timeout")), 3800)
-  );
+  const cdns = [
+    "https://cdn.jsdelivr.net/npm/codemirror@5.65.16",
+    "https://unpkg.com/codemirror@5.65.16",
+  ];
 
-  const loadCM = async () => {
-    const deps = "?deps=@codemirror/state@6.4.1,@codemirror/view@6.35.0";
-    const [cmCore, cmState, cmView, cmTheme, langPy, langJs, langHtml, langCss, langJson, langMd] =
+  for (const base of cdns) {
+    try {
       await Promise.all([
-        import(`https://esm.sh/codemirror@6.0.1${deps}`),
-        import(`https://esm.sh/@codemirror/state@6.4.1`),
-        import(`https://esm.sh/@codemirror/view@6.35.0${deps}`),
-        import(`https://esm.sh/@codemirror/theme-one-dark@6.1.2${deps}`),
-        import(`https://esm.sh/@codemirror/lang-python@6.1.6${deps}`).catch(() => null),
-        import(`https://esm.sh/@codemirror/lang-javascript@6.2.2${deps}`).catch(() => null),
-        import(`https://esm.sh/@codemirror/lang-html@6.4.9${deps}`).catch(() => null),
-        import(`https://esm.sh/@codemirror/lang-css@6.3.1${deps}`).catch(() => null),
-        import(`https://esm.sh/@codemirror/lang-json@6.0.1${deps}`).catch(() => null),
-        import(`https://esm.sh/@codemirror/lang-markdown@6.3.1${deps}`).catch(() => null),
+        loadStylesheet(`${base}/lib/codemirror.min.css`),
+        loadStylesheet(`${base}/theme/material-darker.min.css`),
+        loadScript(`${base}/lib/codemirror.min.js`),
       ]);
+      if (!window.CodeMirror) continue;
 
-    return {
-      basicSetup: cmCore.basicSetup,
-      EditorView: cmCore.EditorView,
-      EditorState: cmState.EditorState,
-      Compartment: cmState.Compartment,
-      keymap: cmView.keymap,
-      oneDark: cmTheme.oneDark,
-      langs: {
-        py: langPy?.python,
-        js: langJs?.javascript,
-        ts: langJs ? () => langJs.javascript({ typescript: true }) : null,
-        html: langHtml?.html,
-        css: langCss?.css,
-        json: langJson?.json,
-        md: langMd?.markdown,
-      },
-    };
-  };
+      await Promise.all([
+        loadScript(`${base}/mode/python/python.js`).catch(() => null),
+        loadScript(`${base}/mode/javascript/javascript.js`).catch(() => null),
+        loadScript(`${base}/mode/xml/xml.js`).catch(() => null),
+        loadScript(`${base}/mode/css/css.js`).catch(() => null),
+        loadScript(`${base}/mode/markdown/markdown.js`).catch(() => null),
+      ]);
+      await loadScript(`${base}/mode/htmlmixed/htmlmixed.js`).catch(() => null);
 
-  try {
-    state.cm = await Promise.race([loadCM(), timeout]);
-    indicator.textContent = "Editor: CodeMirror 6";
-  } catch (err) {
-    console.warn("CodeMirror 6 unavailable, using offline editor:", err.message);
-    state.cm = null;
-    indicator.textContent = "Editor: Offline Mode";
+      state.cmReady = true;
+      indicator.textContent = "Editor: Ready";
+      if (state.activePath) {
+        renderActiveEditor();
+      }
+      return;
+    } catch (err) {
+      console.warn(`CodeMirror load attempt failed (${base}):`, err.message);
+    }
   }
+
+  state.cmReady = false;
+  indicator.textContent = "Editor: Offline Mode";
 }
 
-function getCmLanguageExt(path) {
-  if (!state.cm) return [];
+function getCmMode(path) {
   const ext = getFileExt(path || "");
-  const fn = state.cm.langs[ext];
-  return typeof fn === "function" ? [fn()] : [];
+  const map = {
+    py: "python",
+    js: "javascript",
+    mjs: "javascript",
+    ts: { name: "javascript", typescript: true },
+    json: { name: "javascript", json: true },
+    html: "htmlmixed",
+    htm: "htmlmixed",
+    css: "css",
+    md: "markdown",
+    xml: "xml",
+  };
+  return map[ext] || null;
+}
+
+function updatePreviewButton() {
+  const btn = $("btn-preview-html");
+  if (!btn) return;
+  const activeHtml = state.activePath && /\.(html|htm)$/i.test(state.activePath);
+  const anyHtml = state.flatFiles.find((f) => /(^|\/)index\.html$/i.test(f)) ||
+                  state.flatFiles.find((f) => /\.(html|htm)$/i.test(f));
+  const target = activeHtml ? state.activePath : anyHtml;
+  if (target) {
+    btn.dataset.previewPath = target;
+    btn.title = `Preview ${target} in browser`;
+    btn.classList.remove("hidden");
+  } else {
+    btn.classList.add("hidden");
+  }
 }
 
 function renderActiveEditor() {
@@ -149,6 +197,7 @@ function renderActiveEditor() {
   const cmHost = $("cm-host");
   const fbHost = $("fallback-editor");
   const tab = state.tabs.find((t) => t.path === state.activePath);
+  updatePreviewButton();
 
   if (!tab) {
     welcome.classList.remove("hidden");
@@ -164,7 +213,7 @@ function renderActiveEditor() {
   $("status-file").textContent = tab.path + (tab.dirty ? " (unsaved)" : "");
   $("status-lang").textContent = getLangLabel(tab.path);
 
-  if (state.cm) {
+  if (state.cmReady && window.CodeMirror) {
     fbHost.classList.add("hidden");
     cmHost.classList.remove("hidden");
     mountOrUpdateCodeMirror(tab);
@@ -176,56 +225,71 @@ function renderActiveEditor() {
 }
 
 function mountOrUpdateCodeMirror(tab) {
-  const { basicSetup, EditorView, EditorState, keymap, oneDark } = state.cm;
   const host = $("cm-host");
 
-  const saveBinding = keymap.of([
-    {
-      key: "Mod-s",
-      run: () => {
-        saveActiveFile();
-        return true;
+  if (!state.cmInstance) {
+    state.cmInstance = window.CodeMirror(host, {
+      value: "",
+      theme: "material-darker",
+      lineNumbers: true,
+      indentUnit: 4,
+      tabSize: 4,
+      indentWithTabs: false,
+      extraKeys: {
+        "Ctrl-S": () => saveActiveFile(),
+        "Cmd-S": () => saveActiveFile(),
+        Tab: (cm) => {
+          if (cm.somethingSelected()) {
+            cm.indentSelection("add");
+          } else {
+            cm.replaceSelection("    ", "end");
+          }
+        },
       },
-    },
-  ]);
+    });
 
-  const updateListener = EditorView.updateListener.of((update) => {
-    if (update.docChanged && !state.suppressEditorChange) {
+    state.cmInstance.on("change", (cm) => {
+      if (state.suppressEditorChange) return;
       const currentTab = state.tabs.find((t) => t.path === state.activePath);
       if (currentTab) {
-        currentTab.content = update.state.doc.toString();
+        currentTab.content = cm.getValue();
         currentTab.dirty = currentTab.content !== currentTab.savedContent;
         renderTabs();
         $("status-file").textContent =
           currentTab.path + (currentTab.dirty ? " (unsaved)" : "");
       }
-    }
-    if (update.selectionSet || update.docChanged) {
-      const pos = update.state.selection.main.head;
-      const line = update.state.doc.lineAt(pos);
-      $("status-cursor").textContent = `Ln ${line.number}, Col ${pos - line.from + 1}`;
-    }
-  });
+    });
 
-  const newState = EditorState.create({
-    doc: tab.content,
-    extensions: [
-      saveBinding,
-      basicSetup,
-      oneDark,
-      ...getCmLanguageExt(tab.path),
-      updateListener,
-    ],
-  });
-
-  if (state.cmView) {
-    state.suppressEditorChange = true;
-    state.cmView.setState(newState);
-    state.suppressEditorChange = false;
-  } else {
-    state.cmView = new EditorView({ state: newState, parent: host });
+    state.cmInstance.on("cursorActivity", (cm) => {
+      const cur = cm.getCursor();
+      $("status-cursor").textContent = `Ln ${cur.line + 1}, Col ${cur.ch + 1}`;
+    });
   }
-  state.cmView.focus();
+
+  const mode = getCmMode(tab.path);
+  if (!tab.cmDoc) {
+    tab.cmDoc = window.CodeMirror.Doc(tab.content, mode);
+  } else {
+    if (tab.cmDoc.getValue() !== tab.content) {
+      state.suppressEditorChange = true;
+      tab.cmDoc.setValue(tab.content);
+      state.suppressEditorChange = false;
+    }
+    tab.cmDoc.setOption("mode", mode);
+  }
+
+  state.suppressEditorChange = true;
+  if (state.cmInstance.getDoc() !== tab.cmDoc) {
+    state.cmInstance.swapDoc(tab.cmDoc);
+  }
+  state.suppressEditorChange = false;
+
+  setTimeout(() => {
+    if (state.cmInstance) {
+      state.cmInstance.refresh();
+      state.cmInstance.focus();
+    }
+  }, 0);
 }
 
 /* Lightweight Offline Syntax-Highlighted Fallback Editor */
@@ -330,6 +394,13 @@ async function loadConfig() {
     } else {
       $("env-key-notice").classList.add("hidden");
     }
+
+    const keyReady = Boolean(getApiKey() || cfg.has_env_key);
+    const keyBtn = $("btn-settings");
+    if (keyBtn) {
+      keyBtn.innerHTML = keyReady ? "&#10003; Key Ready" : "&#9881; API Key";
+      keyBtn.className = keyReady ? "btn btn-ghost btn-sm" : "btn btn-primary btn-sm";
+    }
   } catch (err) {
     console.error("Config fetch failed:", err);
   }
@@ -346,6 +417,7 @@ async function refreshFileTree() {
     const container = $("file-tree");
     container.innerHTML = "";
     renderTreeNodes(data.tree || [], container, 0);
+    updatePreviewButton();
   } catch (err) {
     $("file-tree").innerHTML = `<div class="muted" style="padding:8px">${escapeHtml(err.message)}</div>`;
   }
@@ -992,7 +1064,7 @@ async function sendChatMessage() {
   // Create assistant bubble
   const aiBubble = document.createElement("div");
   aiBubble.className = "chat-msg chat-assistant";
-  aiBubble.innerHTML = `<div class="msg-role">Mini Antigravity</div><div class="msg-body"></div>`;
+  aiBubble.innerHTML = `<div class="msg-role">Jeefish IDE</div><div class="msg-body"></div>`;
   const aiBody = aiBubble.querySelector(".msg-body");
   chatBox.appendChild(aiBubble);
   chatBox.scrollTop = chatBox.scrollHeight;
@@ -1002,12 +1074,24 @@ async function sendChatMessage() {
 
   let currentTextNode = null;
   let currentTextBuffer = "";
+  let thoughtCard = null;
+  let thoughtBuffer = "";
   let fullReplyForHistory = "";
   const toolCards = new Map();
 
   const flushNewTextBlock = () => {
     currentTextNode = null;
     currentTextBuffer = "";
+  };
+
+  const formatToolLabel = (name, args) => {
+    if (name === "list_files") return `Listed ${args?.dir || "."}`;
+    if (name === "search_files") return `Searched "${args?.query || ""}"`;
+    if (name === "read_file") return `Read ${args?.path || ""}`;
+    if (name === "write_file") return `Write ${args?.path || ""}`;
+    if (name === "edit_file") return `Edit ${args?.path || ""}`;
+    if (name === "run_command") return `Run: ${args?.cmd || ""}`;
+    return `${name}()`;
   };
 
   try {
@@ -1029,7 +1113,24 @@ async function sendChatMessage() {
     }
 
     await readSseStream(resp, async (ev) => {
-      if (ev.type === "text_delta") {
+      if (ev.type === "thought_delta") {
+        if (!thoughtCard) {
+          thoughtCard = document.createElement("div");
+          thoughtCard.className = "thought-card";
+          thoughtCard.innerHTML = `
+            <div class="thought-header">
+              <span>&#9672; Thinking Process</span>
+              <span class="muted small">toggle</span>
+            </div>
+            <div class="thought-body hidden"></div>`;
+          const thHead = thoughtCard.querySelector(".thought-header");
+          const thBody = thoughtCard.querySelector(".thought-body");
+          thHead.onclick = () => thBody.classList.toggle("hidden");
+          aiBody.appendChild(thoughtCard);
+        }
+        thoughtBuffer += ev.text;
+        thoughtCard.querySelector(".thought-body").textContent = thoughtBuffer;
+      } else if (ev.type === "text_delta") {
         if (!currentTextNode) {
           currentTextNode = document.createElement("div");
           aiBody.appendChild(currentTextNode);
@@ -1041,10 +1142,10 @@ async function sendChatMessage() {
         flushNewTextBlock();
         const card = document.createElement("div");
         card.className = "tool-card";
-        const argSummary = ev.args?.path || ev.args?.dir || ev.args?.cmd || "";
+        const label = formatToolLabel(ev.name, ev.args);
         card.innerHTML = `
           <div class="tool-card-header">
-            <span class="tool-card-title">${escapeHtml(ev.name)}(${escapeHtml(argSummary)})</span>
+            <span class="tool-card-title">${escapeHtml(label)}</span>
             <span class="tool-status wait">running</span>
           </div>
           <div class="tool-card-body hidden"></div>`;
@@ -1076,6 +1177,12 @@ async function sendChatMessage() {
           body.textContent = JSON.stringify(res, null, 2);
         }
         if (ev.file_changed) {
+          const pill = document.createElement("button");
+          pill.className = "file-action-pill";
+          pill.textContent = `Open ${ev.file_changed}`;
+          pill.onclick = () => openFile(ev.file_changed);
+          aiBody.appendChild(pill);
+
           await refreshFileTree();
           const openTab = state.tabs.find((t) => t.path === ev.file_changed);
           if (openTab && !openTab.dirty) {
@@ -1089,6 +1196,15 @@ async function sendChatMessage() {
         errDiv.style.borderColor = "#d14d41";
         errDiv.style.background = "rgba(209,77,65,0.18)";
         errDiv.textContent = ev.message;
+        if (/API key/i.test(ev.message || "")) {
+          const fixBtn = document.createElement("button");
+          fixBtn.className = "btn btn-primary btn-sm";
+          fixBtn.style.marginTop = "8px";
+          fixBtn.textContent = "Set Gemini API Key";
+          fixBtn.onclick = () => $("btn-settings").click();
+          errDiv.appendChild(document.createElement("br"));
+          errDiv.appendChild(fixBtn);
+        }
         aiBody.appendChild(errDiv);
       }
       chatBox.scrollTop = chatBox.scrollHeight;
@@ -1226,6 +1342,12 @@ function wireEvents() {
   });
 
   // Topbar & Welcome buttons
+  $("btn-preview-html").onclick = () => {
+    const target = $("btn-preview-html").dataset.previewPath;
+    if (target) {
+      window.open(`/preview/${encodeURI(target)}`, "_blank", "noopener");
+    }
+  };
   $("btn-save-file").onclick = saveActiveFile;
   $("btn-toggle-terminal").onclick = () => $("terminal-panel").classList.toggle("collapsed");
   $("btn-term-collapse").onclick = () => $("terminal-panel").classList.toggle("collapsed");
@@ -1234,6 +1356,7 @@ function wireEvents() {
 
   $("btn-settings").onclick = () => {
     $("input-api-key").value = getApiKey();
+    $("key-test-status").textContent = "";
     $("modal-settings").classList.remove("hidden");
   };
   $("btn-welcome-key").onclick = () => $("btn-settings").click();
@@ -1242,19 +1365,56 @@ function wireEvents() {
     btn.onclick = () => $(btn.dataset.close).classList.add("hidden");
   });
 
-  $("btn-save-key").onclick = () => {
+  $("btn-test-key").onclick = async () => {
+    const status = $("key-test-status");
+    const typedKey = $("input-api-key").value.trim();
+    status.textContent = "Testing connection...";
+    status.style.color = "#969696";
+    try {
+      const headers = typedKey ? { "X-Gemini-Key": typedKey } : apiHeaders();
+      const resp = await fetch(`/api/agent/test-key?model=${encodeURIComponent($("model-select").value)}`, {
+        method: "POST",
+        headers,
+      });
+      const data = await resp.json();
+      status.textContent = data.message || "Done";
+      status.style.color = data.ok ? "#89d185" : "#f48771";
+    } catch (err) {
+      status.textContent = err.message;
+      status.style.color = "#f48771";
+    }
+  };
+
+  $("btn-save-key").onclick = async () => {
     const val = $("input-api-key").value.trim();
     if (val) localStorage.setItem(STORAGE_KEY_API, val);
     $("modal-settings").classList.add("hidden");
+    await loadConfig();
   };
-  $("btn-clear-key").onclick = () => {
+  $("btn-clear-key").onclick = async () => {
     localStorage.removeItem(STORAGE_KEY_API);
     $("input-api-key").value = "";
     $("modal-settings").classList.add("hidden");
+    await loadConfig();
   };
 
   // Folder Modal
   $("btn-folder-go").onclick = () => browseFolder($("input-folder-path").value);
+  $("btn-folder-mkdir").onclick = async () => {
+    const parent = $("input-folder-path").value.trim();
+    const name = prompt("New project folder name (e.g. tea-shop):");
+    if (!name || !name.trim()) return;
+    try {
+      const res = await apiJson("/api/workspace/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ parent, name: name.trim() }),
+      });
+      await browseFolder(res.path);
+    } catch (err) {
+      alert(`Could not create folder: ${err.message}`);
+    }
+  };
   $("btn-select-folder").onclick = () => selectWorkspace($("input-folder-path").value);
 
   // Explorer Actions
@@ -1314,7 +1474,7 @@ function wireEvents() {
     state.chatHistory = [];
     $("chat-messages").innerHTML = `
       <div class="chat-msg chat-assistant">
-        <div class="msg-role">Mini Antigravity</div>
+        <div class="msg-role">Jeefish IDE</div>
         <div class="msg-body"><p>Started a new conversation.</p></div>
       </div>`;
   };
@@ -1379,14 +1539,6 @@ function wireEvents() {
 async function boot() {
   wireEvents();
   await Promise.all([loadConfig(), refreshFileTree(), initEditorEngine()]);
-  setInterval(async () => {
-    try {
-      const cfg = await apiJson("/api/config");
-      $("ram-indicator").textContent = `RAM: ${cfg.rss_mb} MB`;
-    } catch {
-      // ignore transient poll error
-    }
-  }, 15000);
 }
 
 boot();

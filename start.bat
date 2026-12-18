@@ -3,7 +3,7 @@ setlocal
 cd /d "%~dp0"
 
 echo ============================================
-echo   Mini Antigravity IDE - Zero-Bloat Launcher
+echo   Jeefish IDE - Zero-Bloat Launcher
 echo ============================================
 
 where python >nul 2>nul
@@ -37,7 +37,7 @@ if errorlevel 1 (
     )
 )
 
-echo [INFO] Starting Mini Antigravity on http://127.0.0.1:8000 ...
+echo [INFO] Starting Jeefish IDE on http://127.0.0.1:8000 ...
 echo [INFO] Keep this window open while using the IDE. Press Ctrl+C to stop.
 
 start "" /b cmd /c "ping -n 3 127.0.0.1 >nul & start http://127.0.0.1:8000"

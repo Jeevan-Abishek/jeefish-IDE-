@@ -1,4 +1,4 @@
-# Mini Antigravity IDE
+# Jeefish IDE
 
 An ultra-lightweight, zero-cost, browser-based **Agentic AI IDE** built specifically for low-end Windows laptops (e.g., Intel Pentium A1018, 2GB RAM, Windows 7 / Windows 10 Lite x64).
 
@@ -18,7 +18,7 @@ An ultra-lightweight, zero-cost, browser-based **Agentic AI IDE** built specific
    - Visit [Google AI Studio](https://aistudio.google.com/apikey) and create a free API key.
    - Either paste it directly inside the IDE (**API Key** button in the top-right bar, stored in browser `localStorage`), **or** copy `.env.example` to `.env` and set `GEMINI_API_KEY=...`.
 
-3. **Launch Mini Antigravity:**
+3. **Launch Jeefish IDE:**
    - Double-click **`start.bat`**.
    - On the first run, it automatically creates a `.venv` and installs the 5 lightweight packages from `requirements.txt` (`fastapi`, `uvicorn`, `pydantic`, `python-dotenv`, `httpx`).
    - Your default browser will open `http://127.0.0.1:8000`.

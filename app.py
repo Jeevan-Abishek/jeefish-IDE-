@@ -1,5 +1,5 @@
 """
-Mini Antigravity — Lightweight FastAPI Backend (app.py)
+Jeefish IDE — Lightweight FastAPI Backend (app.py)
 Serves the 3-pane browser IDE, workspace file operations, real-time SSE terminal,
 and Gemini agentic tool-calling loop with diff approval.
 Designed for <50MB RAM on Windows 7 / 10 Lite / 11.
@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -28,6 +28,7 @@ from agent import (
     is_binary_bytes,
     run_agent_stream,
     safe_resolve,
+    test_gemini_key,
     to_rel_posix,
 )
 
@@ -54,8 +55,16 @@ else:
 # Active terminal processes keyed by term_id for cancellation
 ACTIVE_TERMINALS: Dict[str, asyncio.subprocess.Process] = {}
 
-app = FastAPI(title="Mini Antigravity IDE", version="1.0.0")
+app = FastAPI(title="Jeefish IDE", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next: Any) -> Response:
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def _get_process_rss_mb() -> float:
@@ -169,6 +178,11 @@ class WorkspaceSelectReq(BaseModel):
     path: str
 
 
+class WorkspaceMkdirReq(BaseModel):
+    parent: str
+    name: str
+
+
 class FileSaveReq(BaseModel):
     path: str
     content: str
@@ -224,6 +238,11 @@ async def serve_index() -> FileResponse:
         str(STATIC_DIR / "index.html"),
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/favicon.ico")
+async def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/api/config")
@@ -291,6 +310,30 @@ async def select_workspace(req: WorkspaceSelectReq) -> JSONResponse:
             "workspace_name": ACTIVE_WORKSPACE.name or str(ACTIVE_WORKSPACE),
         }
     )
+
+
+@app.post("/api/workspace/mkdir")
+async def create_workspace_folder(req: WorkspaceMkdirReq) -> JSONResponse:
+    parent = Path(req.parent.strip()).expanduser()
+    name = req.name.strip()
+    if not name or any(sep in name for sep in ("/", "\\", "..")):
+        raise HTTPException(status_code=400, detail="Invalid folder name.")
+    if not parent.exists() or not parent.is_dir():
+        raise HTTPException(status_code=400, detail=f"Parent folder does not exist: {req.parent}")
+    target = (parent / name).resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    return JSONResponse({"status": "ok", "path": str(target)})
+
+
+@app.get("/preview/{file_path:path}")
+async def preview_workspace_file(file_path: str) -> FileResponse:
+    try:
+        target = safe_resolve(ACTIVE_WORKSPACE, file_path)
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    if not target.exists() or not target.is_file():
+        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    return FileResponse(str(target), headers={"Cache-Control": "no-store"})
 
 
 # --- File Explorer & Editor Routes ---
@@ -454,6 +497,16 @@ async def agent_chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@app.post("/api/agent/test-key")
+async def agent_test_key(
+    model: Optional[str] = Query(default=None),
+    x_gemini_key: Optional[str] = Header(default=None, alias="X-Gemini-Key"),
+) -> JSONResponse:
+    api_key = (x_gemini_key or "").strip() or os.getenv("GEMINI_API_KEY", "").strip()
+    result = await test_gemini_key(api_key, (model or DEFAULT_MODEL).strip() or DEFAULT_MODEL)
+    return JSONResponse(result)
 
 
 @app.post("/api/agent/approve")
