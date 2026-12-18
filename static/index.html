@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Antigravity IDE</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="app" class="ide-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-logo" aria-hidden="true">&#9672;</span>
+        <span class="brand-title">Mini Antigravity</span>
+        <span class="badge badge-accent">Local • Free</span>
+        <button id="btn-open-folder" class="btn btn-ghost btn-sm" title="Open local project folder">
+          <span class="icon-folder">&#128193;</span>
+          <span id="workspace-label">Loading...</span>
+        </button>
+      </div>
+      <div class="topbar-right">
+        <span id="ram-indicator" class="status-pill" title="Python backend working set memory">RAM: -- MB</span>
+        <span id="editor-mode-indicator" class="status-pill" title="Active code editor engine">Editor: Loading...</span>
+        <button id="btn-save-file" class="btn btn-ghost btn-sm" title="Save active file (Ctrl+S)">Save</button>
+        <button id="btn-toggle-terminal" class="btn btn-ghost btn-sm" title="Toggle terminal (Ctrl+`)">Terminal</button>
+        <button id="btn-settings" class="btn btn-primary btn-sm" title="Configure Gemini API Key">&#9881; API Key</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane IDE Body -->
+    <main class="workspace-grid">
+      <!-- Left Sidebar: File Explorer -->
+      <aside id="pane-explorer" class="pane explorer-pane">
+        <div class="pane-header">
+          <span class="pane-title">EXPLORER</span>
+          <div class="pane-actions">
+            <button id="btn-new-file" class="icon-btn" title="New File">+File</button>
+            <button id="btn-new-dir" class="icon-btn" title="New Folder">+Dir</button>
+            <button id="btn-refresh-tree" class="icon-btn" title="Refresh Tree">&#8635;</button>
+          </div>
+        </div>
+        <div id="file-tree" class="file-tree" role="tree"></div>
+      </aside>
+
+      <div id="resizer-left" class="resizer-v" title="Drag to resize Explorer"></div>
+
+      <!-- Center Panel: Editor + Bottom Terminal -->
+      <section class="center-column">
+        <!-- Tab Bar -->
+        <div class="tabs-bar" id="tabs-bar">
+          <div class="tabs-empty-hint" id="tabs-empty-hint">Open a file from the Explorer or ask Mini Antigravity to build something.</div>
+        </div>
+
+        <!-- Code Editor Container -->
+        <div class="editor-container" id="editor-container">
+          <div id="welcome-screen" class="welcome-screen">
+            <div class="welcome-card">
+              <h2>Mini Antigravity IDE</h2>
+              <p>Ultra-lightweight agentic workspace built for low-RAM Windows machines.</p>
+              <div class="welcome-actions">
+                <button id="btn-welcome-folder" class="btn btn-primary">Open Project Folder</button>
+                <button id="btn-welcome-key" class="btn btn-ghost">Set Gemini API Key</button>
+              </div>
+              <ul class="shortcut-list">
+                <li><kbd>Ctrl</kbd>+<kbd>S</kbd> Save current file</li>
+                <li><kbd>Ctrl</kbd>+<kbd>`</kbd> Toggle terminal</li>
+                <li><kbd>@filename</kbd> Attach file context in AI chat</li>
+              </ul>
+            </div>
+          </div>
+
+          <!-- CodeMirror 6 mounts here -->
+          <div id="cm-host" class="cm-host hidden"></div>
+
+          <!-- Offline / Low-bandwidth Fallback Syntax-Highlighted Editor -->
+          <div id="fallback-editor" class="fallback-editor hidden">
+            <div id="fallback-gutter" class="fallback-gutter">1</div>
+            <div class="fallback-stage">
+              <pre id="fallback-highlight" class="fallback-highlight" aria-hidden="true"></pre>
+              <textarea id="fallback-textarea" class="fallback-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editor Status Bar -->
+        <div class="editor-statusbar">
+          <span id="status-file">No file open</span>
+          <span class="statusbar-right">
+            <span id="status-cursor">Ln 1, Col 1</span>
+            <span id="status-lang">Plain Text</span>
+            <span>UTF-8</span>
+          </span>
+        </div>
+
+        <div id="resizer-terminal" class="resizer-h" title="Drag to resize Terminal"></div>
+
+        <!-- Integrated Collapsible Terminal -->
+        <section id="terminal-panel" class="terminal-panel">
+          <div class="pane-header terminal-header">
+            <div class="terminal-title-group">
+              <span class="pane-title">TERMINAL</span>
+              <span id="term-status-badge" class="term-badge">Idle</span>
+            </div>
+            <div class="terminal-quick-btns">
+              <button class="quick-cmd-btn" data-cmd="git status" title="Run git status">git status</button>
+              <button id="btn-git-push" class="quick-cmd-btn" title="Stage, commit, and push">git push</button>
+              <button id="btn-run-active-py" class="quick-cmd-btn" title="Run active Python file">python file</button>
+              <button class="quick-cmd-btn" data-cmd="pip list" title="List installed packages">pip list</button>
+              <button id="btn-term-kill" class="icon-btn danger hidden" title="Stop running command">Stop</button>
+              <button id="btn-term-clear" class="icon-btn" title="Clear terminal">Clear</button>
+              <button id="btn-term-collapse" class="icon-btn" title="Collapse terminal">&#9660;</button>
+            </div>
+          </div>
+          <pre id="terminal-output" class="terminal-output"></pre>
+          <form id="terminal-form" class="terminal-input-row">
+            <span class="term-prompt">&gt;</span>
+            <input id="terminal-input" type="text" placeholder="Type shell command (e.g. python main.py, pytest, dir)..." autocomplete="off" />
+            <button type="submit" class="btn btn-ghost btn-sm">Run</button>
+          </form>
+        </section>
+      </section>
+
+      <div id="resizer-right" class="resizer-v" title="Drag to resize AI Panel"></div>
+
+      <!-- Right Sidebar: Agentic AI Panel -->
+      <aside id="pane-agent" class="pane agent-pane">
+        <div class="pane-header">
+          <span class="pane-title">AGENTIC AI</span>
+          <div class="pane-actions">
+            <select id="model-select" class="select-sm" title="Select Gemini Model">
+              <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+              <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite</option>
+              <option value="gemini-2.0-flash">Gemini 2.0 Flash</option>
+              <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
+            </select>
+            <button id="btn-new-chat" class="icon-btn" title="Clear conversation">New</button>
+          </div>
+        </div>
+
+        <div class="agent-toolbar">
+          <label class="checkbox-label" title="Ask Accept/Reject before running any shell command (destructive commands always ask)">
+            <input type="checkbox" id="chk-confirm-cmds" checked />
+            <span>Confirm commands</span>
+          </label>
+          <button id="btn-attach-active" class="icon-btn" title="Attach currently open file">+ Active File</button>
+        </div>
+
+        <div id="chat-messages" class="chat-messages">
+          <div class="chat-msg chat-assistant">
+            <div class="msg-role">Mini Antigravity</div>
+            <div class="msg-body">
+              <p>Ready. I can read your workspace, edit files with inline diff approval, and run commands to verify and debug.</p>
+              <p class="muted">Tip: Type <code>@</code> to attach a file to your prompt.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Composer with @filename autocomplete -->
+        <div class="chat-composer">
+          <div id="at-popup" class="at-popup hidden"></div>
+          <div id="attached-chips" class="attached-chips"></div>
+          <textarea id="chat-input" rows="3" placeholder="Ask Mini Antigravity to build, fix, or explain... (Type @ for files, Enter to send)"></textarea>
+          <div class="composer-footer">
+            <span class="muted small">Shift+Enter for newline</span>
+            <div class="composer-btns">
+              <button id="btn-stop-agent" class="btn btn-danger btn-sm hidden">Stop</button>
+              <button id="btn-send-chat" class="btn btn-primary btn-sm">Send</button>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Settings Modal (API Key) -->
+  <div id="modal-settings" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Gemini API Settings</h3>
+        <button class="icon-btn modal-close" data-close="modal-settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted">Get a free API key from <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Stored locally in your browser <code>localStorage</code> (or set <code>GEMINI_API_KEY</code> in <code>.env</code>).</p>
+        <div id="env-key-notice" class="notice hidden">A backend <code>.env</code> GEMINI_API_KEY is detected. Leave the field below blank to use it, or enter a key to override.</div>
+        <label class="field-label" for="input-api-key">Google Gemini API Key</label>
+        <input id="input-api-key" type="password" class="text-input" placeholder="AIza..." />
+      </div>
+      <div class="modal-footer">
+        <button id="btn-clear-key" class="btn btn-ghost">Clear Saved Key</button>
+        <button id="btn-save-key" class="btn btn-primary">Save Key</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Open Folder Browser Modal -->
+  <div id="modal-folder" class="modal-backdrop hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h3>Open Workspace Folder</h3>
+        <button class="icon-btn modal-close" data-close="modal-folder">&times;</button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="input-folder-path">Folder Path</label>
+        <div class="folder-input-row">
+          <input id="input-folder-path" type="text" class="text-input" placeholder="C:\Users\..." />
+          <button id="btn-folder-go" class="btn btn-ghost">Go</button>
+        </div>
+        <div id="drive-pills" class="drive-pills"></div>
+        <div id="folder-browser-list" class="folder-browser-list"></div>
+        <div id="recent-workspaces" class="recent-workspaces"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost modal-close" data-close="modal-folder">Cancel</button>
+        <button id="btn-select-folder" class="btn btn-primary">Open This Folder</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>
